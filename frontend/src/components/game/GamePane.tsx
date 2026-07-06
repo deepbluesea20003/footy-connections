@@ -172,6 +172,24 @@ export function GamePane({ puzzle, disabled, onState }: Props) {
   const tip = chain[chain.length - 1];
   const tipId = tip.playerId;
 
+  // On phones the squad grid (and the picker after a hop) land below the fold —
+  // bring them into view so the game never feels like it stalled.
+  const pickerRef = useRef<HTMLDivElement>(null);
+  const squadRef = useRef<HTMLDivElement>(null);
+  const isSmallScreen = () => window.matchMedia("(max-width: 639px)").matches;
+
+  useEffect(() => {
+    if (squad && isSmallScreen()) {
+      squadRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, [squad]);
+
+  useEffect(() => {
+    if (chain.length > 1 && isSmallScreen()) {
+      pickerRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, [tipId, chain.length]);
+
   // Emit game state to parent whenever something changes.
   const emitState = useCallback(
     (newChain: ChainEntry[], newWon: boolean, undoFn: () => void) => {
@@ -316,15 +334,15 @@ export function GamePane({ puzzle, disabled, onState }: Props) {
     );
 
   return (
-    <div className="flex flex-col gap-5 p-4 sm:p-6">
+    <div className="flex flex-col gap-4 sm:gap-5 p-3 sm:p-6">
       {/* Endpoint header */}
-      <div className="flex items-center justify-between gap-4">
+      <div className="flex items-center justify-between gap-2 sm:gap-4">
         <EndpointCard player={puzzle.player1} accent="turf" label="Start" />
-        <div className="flex flex-col items-center gap-1 text-kit-dim">
+        <div className="flex flex-col items-center gap-1 text-kit-dim shrink-0">
           <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden>
             <path d="M5 12h14M13 6l6 6-6 6" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
-          <span className="text-[10px] uppercase tracking-wider">Connect</span>
+          <span className="hidden sm:block text-[10px] uppercase tracking-wider">Connect</span>
         </div>
         <EndpointCard player={puzzle.player2} accent="electric" label="Goal" />
       </div>
@@ -339,7 +357,7 @@ export function GamePane({ puzzle, disabled, onState }: Props) {
 
       {/* Picker area — hidden once won */}
       {!won && !disabled && (
-        <div className="rounded-xl border border-pitch-border bg-pitch-light/30 p-4 flex flex-col gap-4">
+        <div ref={pickerRef} className="scroll-mt-3 rounded-xl border border-pitch-border bg-pitch-light/30 p-3 sm:p-4 flex flex-col gap-4">
           {/* Current tip player */}
           <div className="flex items-center gap-3">
             <div className="rounded-full ring-2 ring-turf ring-offset-2 ring-offset-pitch">
@@ -384,7 +402,9 @@ export function GamePane({ puzzle, disabled, onState }: Props) {
                       }`}
                     >
                       <ClubBadge name={stint.club} crestUrl={stint.crestUrl} size={16} />
-                      <span>{stint.club}</span>
+                      {/* Cap long official names ("Eindhovense Voetbalvereniging…") on
+                          phones so a chip never becomes a four-line block. */}
+                      <span className="truncate max-w-[9rem] sm:max-w-none">{stint.club}</span>
                       <span className="text-kit-dim shrink-0">{spellYears(stint)}</span>
                       {stint.loan && (
                         <span className="shrink-0 text-[10px] italic text-kit-dim">(loan)</span>
@@ -449,7 +469,7 @@ export function GamePane({ puzzle, disabled, onState }: Props) {
           )}
 
           {squad && !squadLoading && (
-            <div>
+            <div ref={squadRef} className="scroll-mt-3">
               <div className="flex items-center gap-2 mb-3">
                 <ClubBadge name={squad.club.name} crestUrl={squad.club.crestUrl} size={22} />
                 <div>
@@ -493,16 +513,24 @@ function EndpointCard({ player, accent, label }: EndpointCardProps) {
   const text = accent === "turf" ? "text-turf" : "text-electric";
   const bg = accent === "turf" ? "bg-turf/5 border-turf/20" : "bg-electric/5 border-electric/20";
   return (
-    <div className={`flex flex-col items-center gap-2 p-3 rounded-xl border ${bg} flex-1 min-w-0`}>
-      <span className={`text-[10px] uppercase tracking-wider font-semibold ${text}`}>{label}</span>
+    <div className={`flex flex-col items-center gap-1.5 sm:gap-2 p-2 sm:p-3 rounded-xl border ${bg} flex-1 min-w-0`}>
+      <span className={`text-[9px] sm:text-[10px] uppercase tracking-wider font-semibold ${text}`}>{label}</span>
       <div className={`rounded-full ring-2 ${ring} ring-offset-2 ring-offset-pitch`}>
-        <PlayerAvatar src={player.imageUrl} name={player.name} size={56} />
+        <span className="block sm:hidden">
+          <PlayerAvatar src={player.imageUrl} name={player.name} size={40} />
+        </span>
+        <span className="hidden sm:block">
+          <PlayerAvatar src={player.imageUrl} name={player.name} size={56} />
+        </span>
       </div>
-      <p className="text-sm font-semibold text-kit-white text-center leading-tight truncate w-full text-center">
+      <p
+        className="text-xs sm:text-sm font-semibold text-kit-white leading-tight truncate w-full text-center"
+        title={player.name}
+      >
         {player.name}
       </p>
       {player.nationality && (
-        <p className="text-[10px] text-kit-dim">{player.nationality}</p>
+        <p className="hidden sm:block text-[10px] text-kit-dim">{player.nationality}</p>
       )}
     </div>
   );

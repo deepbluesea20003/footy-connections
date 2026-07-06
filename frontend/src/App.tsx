@@ -30,8 +30,8 @@ export default function App() {
   return (
     <>
     <BackgroundShapes />
-    <div className="min-h-screen px-4 py-8 sm:py-12">
-      <header className="text-center mb-8">
+    <div className="min-h-screen px-4 py-5 sm:py-12">
+      <header className="text-center mb-5 sm:mb-8">
         <h1 className="font-display text-3xl sm:text-5xl font-black tracking-tight">
           <span className="text-turf">Footy</span>
           <span className="text-electric"> Connections</span>
@@ -39,7 +39,7 @@ export default function App() {
         <p className="mt-2 text-kit-gray text-sm">Six degrees of football, through shared teammates.</p>
       </header>
 
-      <div className="mb-10">
+      <div className="mb-6 sm:mb-10">
         <TabBar active={tab} onChange={changeTab} />
       </div>
 
