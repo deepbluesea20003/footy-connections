@@ -52,6 +52,16 @@ export function GameResult({ puzzle, linksUsed, par, hintsUsed, onNewGame }: Pro
 
   async function share() {
     const text = buildShare(puzzle, linksUsed, par, hintsUsed);
+    // Native share sheet on phones; clipboard elsewhere (or if the user cancels
+    // into an error other than an abort).
+    if (navigator.share) {
+      try {
+        await navigator.share({ text });
+        return;
+      } catch (e) {
+        if (e instanceof DOMException && e.name === "AbortError") return;
+      }
+    }
     try {
       await navigator.clipboard.writeText(text);
       setCopied(true);

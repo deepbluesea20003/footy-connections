@@ -49,7 +49,9 @@ export function SearchForm({ onSearch, isLoading }: Props) {
 
   return (
     <form onSubmit={handleSubmit} className="w-full max-w-3xl mx-auto">
-      <div className="flex flex-col sm:flex-row gap-4 items-end">
+      {/* items-end only in row mode — in the stacked column it would shrink and
+          right-align the inputs. */}
+      <div className="flex flex-col sm:flex-row gap-4 items-stretch sm:items-end">
         <PlayerAutocomplete
           label="Player 1"
           selected={player1}
@@ -66,7 +68,7 @@ export function SearchForm({ onSearch, isLoading }: Props) {
         <button
           type="submit"
           disabled={!canSubmit}
-          className="px-6 py-3 rounded-lg font-semibold transition-all whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed bg-turf text-pitch hover:bg-turf-light active:bg-turf-dark"
+          className="w-full sm:w-auto px-6 py-3 rounded-lg font-semibold transition-all whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed bg-turf text-pitch hover:bg-turf-light active:bg-turf-dark"
         >
           {isLoading ? "Finding..." : "Find Connection"}
         </button>

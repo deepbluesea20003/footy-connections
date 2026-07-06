@@ -82,6 +82,11 @@ export function BackgroundShapes() {
           <circle cx="50" cy="50" r="50" fill="#ff2d8e" />
         </svg>
       </div>
+
+      {/* On phones the narrow column pushes text right on top of the blobs
+          (green headline on green circle = invisible), so wash the whole
+          field back with the page colour. Desktop keeps the full-strength look. */}
+      <div className="absolute inset-0 bg-pitch/65 sm:hidden" />
     </div>
   );
 }

@@ -101,6 +101,8 @@ function Graph({ explore }: { explore: ExploreResult }) {
   const repaintPending = useRef(false);
   const hoverId = useRef<string | null>(null);
   const [width, setWidth] = useState(800);
+  // Leave some page visible around the canvas on short/phone viewports.
+  const [height] = useState(() => Math.min(540, Math.max(360, Math.round(window.innerHeight * 0.6))));
   const [{ nodes, links }, setData] = useState(() => buildInitial(explore));
   const [busy, setBusy] = useState(false);
   const [capped, setCapped] = useState(false);
@@ -308,7 +310,7 @@ function Graph({ explore }: { explore: ExploreResult }) {
         ref={fgRef}
         graphData={graphData}
         width={width}
-        height={540}
+        height={height}
         backgroundColor="rgba(0,0,0,0)"
         nodeRelSize={5}
         nodeCanvasObject={paintNode as any}

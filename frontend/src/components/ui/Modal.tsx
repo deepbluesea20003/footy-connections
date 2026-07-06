@@ -28,7 +28,7 @@ export function Modal({ title, onClose, children, maxWidth = "max-w-md" }: Props
         onClick={(e) => e.stopPropagation()}
       >
         {title && (
-          <div className="flex items-center justify-between gap-4 px-6 pt-5 pb-3 border-b border-pitch-border">
+          <div className="flex items-center justify-between gap-4 px-4 sm:px-6 pt-5 pb-3 border-b border-pitch-border">
             <h2 className="font-display text-xl font-bold text-kit-white">{title}</h2>
             <button
               onClick={onClose}
@@ -39,7 +39,7 @@ export function Modal({ title, onClose, children, maxWidth = "max-w-md" }: Props
             </button>
           </div>
         )}
-        <div className="p-6">{children}</div>
+        <div className="p-4 sm:p-6">{children}</div>
       </div>
     </div>,
     document.body
