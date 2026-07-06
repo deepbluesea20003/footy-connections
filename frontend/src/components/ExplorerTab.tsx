@@ -19,16 +19,20 @@ export function ExplorerTab() {
           <span className="text-gradient">Web</span>
         </h2>
         <p className="mt-2 text-kit-gray max-w-lg mx-auto text-sm">
-          Visualise every teammate the search fans through. Drag, zoom, and click a node to expand it.
+          A sandbox for the curious: visualise every teammate the search fans through. Drag, zoom, and tap a node to
+          expand it — best enjoyed with the elbow room of a bigger screen.
         </p>
       </div>
 
       <div className="max-w-3xl mx-auto glass card-glow rounded-2xl p-5 sm:p-7">
-        <div className="w-full flex flex-col sm:flex-row gap-4 items-end">
+        {/* items-end only in row mode — in the stacked column it would shrink and
+            right-align the inputs. */}
+        <div className="w-full flex flex-col sm:flex-row gap-4 items-stretch sm:items-end">
           <PlayerAutocomplete label="Player 1" selected={player1} onSelect={setPlayer1} onClear={() => setPlayer1(null)} />
           <div className="hidden sm:flex items-center pb-3 text-kit-dim text-lg font-bold">↔</div>
           <PlayerAutocomplete label="Player 2" selected={player2} onSelect={setPlayer2} onClear={() => setPlayer2(null)} />
           <Button
+            className="w-full sm:w-auto"
             disabled={!player1 || !player2}
             onClick={() => player1 && player2 && setPair({ a: player1.id, b: player2.id })}
           >

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import type { Difficulty, HintResult, Puzzle, SeparationResult } from "../../types";
 import { newGame, getHint, getGameSolution } from "../../api/client";
 import { GamePane, type GameStateOut } from "./GamePane";
@@ -44,7 +45,7 @@ function HintCard({ hint, onClose }: { hint: HintResult; onClose: () => void }) 
       <div className="flex items-center gap-2">
         <ClubBadge name={hint.club ?? ""} crestUrl={hint.crestUrl} size={26} />
         <div className="text-sm text-kit-white">
-          Open the dropdown and look for{" "}
+          In the clubs above, try{" "}
           <span className="font-semibold">
             {hint.club} ({hint.season})
           </span>
@@ -136,8 +137,25 @@ export function GameTab() {
   const replay = () =>
     puzzle?.daily ? start({ mode: "daily" }) : start({ difficulty: settings.difficulty, leagues: settings.leagues });
 
+  // The mobile action bar is fixed to the bottom edge; keep content clear of it.
+  const actionBarShown = !!puzzle && !loading && !error && !gameOver;
+
+  const gameActions = (
+    <>
+      <Button variant="ghost" size="sm" onClick={() => game?.undo()} disabled={!game?.canUndo}>
+        ↶ Undo
+      </Button>
+      <Button variant="ghost" size="sm" onClick={handleHint}>
+        💡 Hint{hintsUsed > 0 ? ` (${hintsUsed})` : ""}
+      </Button>
+      <Button variant="ghost" size="sm" onClick={handleReveal}>
+        Give up
+      </Button>
+    </>
+  );
+
   return (
-    <section className="animate-slide-up">
+    <section className={`animate-slide-up ${actionBarShown ? "pb-20 sm:pb-0" : ""}`}>
       {/* Scoreboard / controls */}
       <div className="mx-auto max-w-3xl mb-4 flex items-center justify-between gap-3">
         <div className="flex items-center gap-2">
@@ -167,8 +185,8 @@ export function GameTab() {
       {puzzle && !loading && !error && (
         <p className="mx-auto max-w-3xl mb-3 text-center text-sm text-kit-gray">
           Connect <span className="text-turf font-semibold">{puzzle.player1.name}</span> to{" "}
-          <span className="text-electric font-semibold">{puzzle.player2.name}</span> — click the glowing player, pick a
-          season, then choose a teammate to hop along.
+          <span className="text-electric font-semibold">{puzzle.player2.name}</span> — pick a club from their career,
+          then hop teammate to teammate until you reach the goal.
         </p>
       )}
 
@@ -196,18 +214,20 @@ export function GameTab() {
 
           {hint && !gameOver && <HintCard hint={hint} onClose={() => setHint(null)} />}
 
+          {/* In-flow on desktop; a thumb-reach bar pinned to the bottom on phones,
+              where the squad grid can scroll these controls far away. The bar is
+              portalled to <body>: the section's slide-up animation leaves a
+              transform that would otherwise trap position:fixed inside it. */}
           {!gameOver && (
-            <div className="mx-auto max-w-md mt-5 flex justify-center gap-2">
-              <Button variant="ghost" size="sm" onClick={() => game?.undo()} disabled={!game?.canUndo}>
-                ↶ Undo
-              </Button>
-              <Button variant="ghost" size="sm" onClick={handleHint}>
-                💡 Hint{hintsUsed > 0 ? ` (${hintsUsed})` : ""}
-              </Button>
-              <Button variant="subtle" size="sm" onClick={handleReveal}>
-                Give up
-              </Button>
-            </div>
+            <>
+              <div className="hidden sm:flex mx-auto max-w-md mt-5 justify-center gap-2">{gameActions}</div>
+              {createPortal(
+                <div className="sm:hidden fixed inset-x-0 bottom-0 z-40 flex justify-center gap-2 border-t border-pitch-border bg-pitch-light/90 backdrop-blur-md px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+                  {gameActions}
+                </div>,
+                document.body
+              )}
+            </>
           )}
 
           {won && game && (
