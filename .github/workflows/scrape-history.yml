@@ -1,36 +1,36 @@
-# Historical Transfermarkt scrape — the FREE alternative to the Cloud Run jobs.
+# Continuous multi-league Transfermarkt scrape — FREE on GitHub Actions (public repo).
 #
-# The scraper is I/O-bound (it sleeps 2.5s between requests), so paying for cloud
-# CPU to watch it sleep is wasteful. This repo is public, so GitHub Actions minutes
-# are unlimited-free — run the same resumable scrape here for $0.
+# Fans out across many leagues in parallel (matrix), one job per league, each
+# scraping backend/src/scripts/scrape-transfermarkt.ts into prod Neon. Resumable:
+# every job skips games already in the DB, so it only ever adds new data. A cron
+# re-runs it every 6h, so it keeps grinding through the backfill and then keeps
+# picking up new fixtures indefinitely.
 #
-# It fills backend/src/scripts/scrape-transfermarkt.ts into prod Neon (DATABASE_URL
-# secret). Resumable: skips games already in the DB, so each 6h run continues where
-# the last left off. GitHub caps a job at 6h, so a scheduled cron chips away until
-# the whole range is in.
+# Designed to churn through the full league list over a few days within GitHub's
+# limits (6h/job cap, resumable) while staying polite to Transfermarkt:
+#   - max-parallel caps how many leagues scrape at once (bounds request rate).
+#   - workflow-level concurrency means only ONE run's matrix is ever live, so TM
+#     never sees more than `max-parallel` scrapers from GitHub IPs at a time.
+#   - 2.5s delay per request per job (TM_SCRAPE_DELAY_MS).
+# Invalid/unknown league codes simply scrape nothing (404 → skipped), so the list
+# is safe to over-include; add more by their TM /wettbewerb/<CODE> id.
 #
-# SETUP (one-time): add a repo secret named DATABASE_URL
-#   gh secret set DATABASE_URL --body "<prod Neon connection string>"
-#
-# ⚠️  Do NOT run this while the Cloud Run footy-scrape* jobs are still active for the
-#     same leagues — two scrapers on one league just duplicate lineup rows.
+# SETUP (one-time): repo secret DATABASE_URL = prod Neon connection string.
+# ⚠️  Don't run other scrapers (Cloud Run / local) for the same leagues at once —
+#     concurrent scrapers on one league just duplicate lineup rows.
 name: scrape-history
 
 on:
-  workflow_dispatch:            # run manually from the Actions tab (override scope)
+  workflow_dispatch:
     inputs:
-      comps:
-        description: "Competitions (TM codes, comma-separated)"
-        default: "GB1,ES1,IT1,L1,FR1"
       seasons:
-        description: "Season range (start year, e.g. 1980-2011)"
-        default: "1980-2011"
+        description: "Season range (start years)"
+        default: "1980-2026"
   schedule:
-    - cron: "0 */6 * * *"       # every 6h; resumes automatically. Remove once the
-                                # target range is fully scraped (idle runs are cheap
-                                # but pointless).
+    - cron: "0 */6 * * *"   # every 6h; resumes automatically. Dial down once caught up.
 
-# Never let two scrape runs overlap (they'd duplicate work / rows).
+# Only one run's worth of jobs live at a time — keeps aggregate TM load bounded and
+# avoids two runs scraping the same league concurrently (which would dup rows).
 concurrency:
   group: scrape-history
   cancel-in-progress: false
@@ -38,7 +38,47 @@ concurrency:
 jobs:
   scrape:
     runs-on: ubuntu-latest
-    timeout-minutes: 350         # just under GitHub's 6h job cap
+    timeout-minutes: 350       # just under GitHub's 6h job cap; times out → cron resumes
+    strategy:
+      fail-fast: false         # one league failing must not stop the others
+      max-parallel: 6          # concurrent leagues (bounds request rate to TM)
+      matrix:
+        league:
+          # England
+          - GB1
+          - GB2
+          - GB3
+          - GB4
+          # Spain / Italy / Germany / France (top + second tiers)
+          - ES1
+          - ES2
+          - IT1
+          - IT2
+          - L1
+          - L2
+          - L3
+          - FR1
+          - FR2
+          # Rest of Europe (top flights)
+          - NL1
+          - NL2
+          - PO1
+          - BE1
+          - SC1
+          - TR1
+          - RU1
+          - GR1
+          - A1
+          - C1
+          - DK1
+          - NO1
+          - SE1
+          - PL1
+          - UKR1
+          # Americas / rest of world
+          - BRA1
+          - AR1N
+          - MLS1
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -46,11 +86,11 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: Scrape
+      - name: Scrape ${{ matrix.league }}
         working-directory: backend
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
-          TM_SCRAPE_COMPS: ${{ github.event.inputs.comps || 'GB1,ES1,IT1,L1,FR1' }}
-          TM_SCRAPE_SEASONS: ${{ github.event.inputs.seasons || '1980-2011' }}
+          TM_SCRAPE_COMPS: ${{ matrix.league }}
+          TM_SCRAPE_SEASONS: ${{ github.event.inputs.seasons || '1980-2026' }}
           TM_SCRAPE_DELAY_MS: "2500"
         run: npx tsx src/scripts/scrape-transfermarkt.ts
