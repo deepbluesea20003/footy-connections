@@ -50,7 +50,9 @@ export function PlayerCard({ detail, highlight }: Props) {
       {detail.career.length > 0 && (
         <ul className="mt-3 pt-3 border-t border-pitch-border/60 flex flex-col gap-1.5 max-h-44 overflow-y-auto">
           {detail.career.map((c) => (
-            <li key={`${c.clubId ?? c.club}`} className="flex items-center gap-2 text-sm">
+            // A career can hold two spells at the same club (leave and return),
+            // so key on the spell, not just the club.
+            <li key={`${c.clubId ?? c.club}::${c.firstSeason}`} className="flex items-center gap-2 text-sm">
               <ClubBadge name={c.club} crestUrl={c.crestUrl} size={20} />
               <span className="text-kit-gray truncate flex-1">{c.club}</span>
               <span className="text-xs text-kit-dim flex-shrink-0">

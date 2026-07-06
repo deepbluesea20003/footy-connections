@@ -21,11 +21,19 @@ interface ChainEntry {
 }
 
 interface SelectedStint {
+  /** Stint key, not just the club — a career can hold two spells at one club. */
+  stintKey: string;
   clubId: string;
   clubName: string;
   crestUrl: string | null;
   season: string;
   competition: string | null;
+}
+
+/** Unique key for a career spell. A player can leave and return to the same
+ *  club, so clubId alone is ambiguous; the first season disambiguates. */
+function stintKey(stint: CareerStint): string {
+  return `${stint.clubId ?? stint.club}::${stint.firstSeason}`;
 }
 
 interface Props {
@@ -166,8 +174,8 @@ export function GamePane({ puzzle, disabled, onState }: Props) {
   const [squadLoading, setSquadLoading] = useState(false);
   const [squadNote, setSquadNote] = useState<string | null>(null);
   const [won, setWon] = useState(false);
-  // Which club spell has its season sub-picker open (clubId), if any.
-  const [expandedClubId, setExpandedClubId] = useState<string | null>(null);
+  // Which club spell has its season sub-picker open (stint key), if any.
+  const [expandedStintKey, setExpandedStintKey] = useState<string | null>(null);
 
   const tip = chain[chain.length - 1];
   const tipId = tip.playerId;
@@ -217,7 +225,7 @@ export function GamePane({ puzzle, disabled, onState }: Props) {
       setSelectedStint(null);
       setSquad(null);
       setSquadNote(null);
-      setExpandedClubId(null);
+      setExpandedStintKey(null);
       setWon(false);
       return next;
     });
@@ -236,7 +244,7 @@ export function GamePane({ puzzle, disabled, onState }: Props) {
     setSelectedStint(null);
     setSquad(null);
     setSquadNote(null);
-    setExpandedClubId(null);
+    setExpandedStintKey(null);
     const ctrl = new AbortController();
     getPlayer(tipId, ctrl.signal)
       .then((detail) => setCareer(detail.career.filter((s) => !!s.clubId)))
@@ -250,6 +258,7 @@ export function GamePane({ puzzle, disabled, onState }: Props) {
   async function pickStint(stint: CareerStint, season: string) {
     if (!stint.clubId || disabled) return;
     const s: SelectedStint = {
+      stintKey: stintKey(stint),
       clubId: stint.clubId,
       clubName: stint.club,
       crestUrl: stint.crestUrl,
@@ -281,12 +290,13 @@ export function GamePane({ puzzle, disabled, onState }: Props) {
   // spells open a season sub-picker so the player chooses which year to use.
   function handleClubClick(stint: CareerStint) {
     if (!stint.clubId || disabled) return;
+    const key = stintKey(stint);
     if (stint.seasons.length <= 1) {
-      setExpandedClubId(stint.clubId);
+      setExpandedStintKey(key);
       void pickStint(stint, stint.seasons[0] ?? stint.lastSeason);
       return;
     }
-    setExpandedClubId((prev) => (prev === stint.clubId ? null : stint.clubId));
+    setExpandedStintKey((prev) => (prev === key ? null : key));
     setSelectedStint(null);
     setSquad(null);
     setSquadNote(null);
@@ -388,12 +398,13 @@ export function GamePane({ puzzle, disabled, onState }: Props) {
               </p>
               <div className="flex flex-wrap gap-2">
                 {careerToShow.map((stint) => {
-                  const isActive = selectedStint?.clubId === stint.clubId;
-                  const isExpanded = expandedClubId === stint.clubId;
+                  const key = stintKey(stint);
+                  const isActive = selectedStint?.stintKey === key;
+                  const isExpanded = expandedStintKey === key;
                   const multi = stint.seasons.length > 1;
                   return (
                     <button
-                      key={stint.clubId ?? stint.club}
+                      key={key}
                       onClick={() => handleClubClick(stint)}
                       className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-colors ${
                         isActive || isExpanded
@@ -421,8 +432,8 @@ export function GamePane({ puzzle, disabled, onState }: Props) {
 
               {/* Season sub-picker for the expanded multi-season club */}
               {(() => {
-                const ex = expandedClubId
-                  ? careerToShow.find((s) => s.clubId === expandedClubId)
+                const ex = expandedStintKey
+                  ? careerToShow.find((s) => stintKey(s) === expandedStintKey)
                   : null;
                 if (!ex || ex.seasons.length <= 1) return null;
                 return (
@@ -434,7 +445,7 @@ export function GamePane({ puzzle, disabled, onState }: Props) {
                       {[...ex.seasons]
                         .sort((a, b) => a.localeCompare(b))
                         .map((season) => {
-                        const on = selectedStint?.clubId === ex.clubId && selectedStint?.season === season;
+                        const on = selectedStint?.stintKey === stintKey(ex) && selectedStint?.season === season;
                         return (
                           <button
                             key={season}
