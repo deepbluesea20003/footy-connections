@@ -77,6 +77,7 @@ export function newGame(opts: {
   difficulty?: Difficulty;
   leagues?: string[];
   mode?: "random" | "daily";
+  pair?: { player1: string; player2: string };
 }): Promise<Puzzle> {
   return request("/game/new", { method: "POST", body: JSON.stringify(opts) });
 }

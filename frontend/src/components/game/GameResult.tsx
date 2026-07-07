@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
 import confetti from "canvas-confetti";
 import type { Puzzle } from "../../types";
+import { saveTodaysDaily } from "../../game/daily";
+import { recordResult } from "../../game/stats";
+import { buildShareText, challengeUrl, shareOrCopy } from "../../game/share";
 import { Button } from "../ui/Button";
 
 interface Props {
@@ -17,18 +20,21 @@ function scoreLabel(diff: number): { text: string; tone: string } {
   return { text: `+${diff} over par`, tone: "text-whistle" };
 }
 
-function buildShare(puzzle: Puzzle, linksUsed: number, par: number, hintsUsed: number): string {
-  const over = Math.max(0, linksUsed - par);
-  const grid = "🟩".repeat(Math.min(linksUsed, par)) + "🟨".repeat(over);
-  const hints = hintsUsed > 0 ? ` ${"💡".repeat(hintsUsed)}` : "";
-  const head = puzzle.daily ? `Footy Connections — Daily #${puzzle.dailyNumber}` : "Footy Connections";
-  return `${head}\n${puzzle.player1.name} → ${puzzle.player2.name}\n${linksUsed} links (par ${par})\n${grid}${hints}`;
-}
-
 export function GameResult({ puzzle, linksUsed, par, hintsUsed, onNewGame }: Props) {
   const [copied, setCopied] = useState(false);
+  const [challengeCopied, setChallengeCopied] = useState(false);
   const diff = linksUsed - par;
   const score = scoreLabel(diff);
+
+  const stats = recordResult({
+    puzzleId: puzzle.puzzleId,
+    won: true,
+    gaveUp: false,
+    linksUsed,
+    par,
+    hintsUsed,
+    dailyNumber: puzzle.dailyNumber,
+  });
 
   useEffect(() => {
     const fire = (ratio: number, opts: confetti.Options) =>
@@ -38,34 +44,34 @@ export function GameResult({ puzzle, linksUsed, par, hintsUsed, onNewGame }: Pro
     fire(0.2, { spread: 100, decay: 0.91, scalar: 0.9 });
 
     // Persist a completed daily so it can't be replayed for a fresh score.
-    if (puzzle.daily) {
-      try {
-        localStorage.setItem(
-          `fc.daily.${new Date().toISOString().slice(0, 10)}`,
-          JSON.stringify({ dailyNumber: puzzle.dailyNumber, linksUsed, par, hintsUsed })
-        );
-      } catch {
-        /* ignore */
-      }
+    if (puzzle.daily && puzzle.dailyNumber != null) {
+      saveTodaysDaily({ dailyNumber: puzzle.dailyNumber, linksUsed, par, hintsUsed });
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [puzzle, linksUsed, par, hintsUsed]);
 
   async function share() {
-    const text = buildShare(puzzle, linksUsed, par, hintsUsed);
-    // Native share sheet on phones; clipboard elsewhere (or if the user cancels
-    // into an error other than an abort).
+    const text = buildShareText({ puzzle, linksUsed, par, hintsUsed, streak: stats.daily.current });
+    if (await shareOrCopy(text)) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    }
+  }
+
+  async function challengeFriend() {
+    const url = challengeUrl(puzzle);
     if (navigator.share) {
       try {
-        await navigator.share({ text });
+        await navigator.share({ text: `Beat my Footy Connections chain: ${puzzle.player1.name} → ${puzzle.player2.name}`, url });
         return;
       } catch (e) {
         if (e instanceof DOMException && e.name === "AbortError") return;
       }
     }
     try {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1800);
+      await navigator.clipboard.writeText(url);
+      setChallengeCopied(true);
+      setTimeout(() => setChallengeCopied(false), 1800);
     } catch {
       /* clipboard unavailable */
     }
@@ -98,6 +104,9 @@ export function GameResult({ puzzle, linksUsed, par, hintsUsed, onNewGame }: Pro
           New game
         </Button>
       </div>
+      <Button variant="ghost" className="mt-2 w-full" onClick={challengeFriend}>
+        {challengeCopied ? "Copied!" : "🤝 Challenge a friend to this pair"}
+      </Button>
     </div>
   );
 }
