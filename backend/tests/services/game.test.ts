@@ -69,6 +69,28 @@ describe("linkBetween", () => {
   });
 });
 
+describe("puzzleFromPair", () => {
+  it("builds a puzzle from a connected pair, with par = shortest path length", () => {
+    const res = game.puzzleFromPair("albert", "carlos");
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.puzzle.par).toBe(2);
+      expect(res.puzzle.player1.id).toBe("albert");
+      expect(res.puzzle.player2.id).toBe("carlos");
+    }
+  });
+
+  it("rejects an unknown player id", () => {
+    const res = game.puzzleFromPair("albert", "nobody");
+    expect(res).toEqual({ ok: false, reason: "player_not_found" });
+  });
+
+  it("rejects the same player twice", () => {
+    const res = game.puzzleFromPair("albert", "albert");
+    expect(res).toEqual({ ok: false, reason: "same_player" });
+  });
+});
+
 describe("hintFor", () => {
   it("points to the next club + obfuscated player on the way to the target", () => {
     const hint = game.hintFor("albert", "carlos");

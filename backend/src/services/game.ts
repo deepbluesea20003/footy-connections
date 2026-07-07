@@ -32,6 +32,10 @@ export interface PuzzleResult {
   par: number;
 }
 
+export type PuzzleFromPairResult =
+  | { ok: true; puzzle: PuzzleResult }
+  | { ok: false; reason: "player_not_found" | "not_connected" | "same_player" };
+
 export interface SharedLink {
   club: string;
   clubId: string | null;
@@ -118,6 +122,7 @@ interface SeasonParent {
 
 export interface GameService {
   generatePuzzle(opts: { difficulty: Difficulty; leagues?: string[]; seed?: string }): PuzzleResult | null;
+  puzzleFromPair(player1Id: string, player2Id: string): PuzzleFromPairResult;
   linkBetween(fromId: string, toId: string, via?: { clubId?: string; season?: string }): GuessResult;
   hintFor(fromId: string, toId: string): HintResult;
   solve(fromId: string, toId: string): SeparationResult | null;
@@ -390,6 +395,24 @@ export function createGameService(deps: {
     return { found: true, separationNumber: path.length - 1, path };
   }
 
+  // "Challenge a friend" — build a puzzle from an explicit pair rather than
+  // generating one. Reuses solve() for the shortest path; par is that path's
+  // separation number.
+  function puzzleFromPair(player1Id: string, player2Id: string): PuzzleFromPairResult {
+    if (player1Id === player2Id) return { ok: false, reason: "same_player" };
+    const p1 = playerLookup.get(player1Id);
+    const p2 = playerLookup.get(player2Id);
+    if (!p1 || !p2 || !playerHubs.has(player1Id) || !playerHubs.has(player2Id)) {
+      return { ok: false, reason: "player_not_found" };
+    }
+    const result = solve(player1Id, player2Id);
+    if (!result || !result.found) return { ok: false, reason: "not_connected" };
+    return {
+      ok: true,
+      puzzle: { player1: playerSummary(p1), player2: playerSummary(p2), par: result.separationNumber },
+    };
+  }
+
   function seasonSquad(clubId: string, season: string): SquadResult | null {
     const hub = seasonHubs.get(`${clubId}::${season}`);
     if (!hub) return null;
@@ -410,5 +433,5 @@ export function createGameService(deps: {
     return LEAGUES.filter((l) => (leaguePlayers.get(l.id)?.size ?? 0) > 0);
   }
 
-  return { generatePuzzle, linkBetween, hintFor, solve, seasonSquad, listLeagues };
+  return { generatePuzzle, puzzleFromPair, linkBetween, hintFor, solve, seasonSquad, listLeagues };
 }
