@@ -31,6 +31,15 @@
  * Config (env): TM_SCRAPE_COMPS (default EFL: GB2,GB3,GB4), TM_SCRAPE_SEASONS
  * (e.g. "2021-2023" or "2023"), TM_SCRAPE_DELAY_MS, TM_SCRAPE_MATCH_LIMIT.
  *
+ * Block handling — Transfermarkt blocks datacenter IPs (GitHub/cloud) hard but
+ * tolerates a polite residential IP. On a 403/429 the fetch backs off with
+ * escalating pauses; after TM_SCRAPE_BAIL_AFTER consecutive blocked URLs it
+ * assumes the IP is throttled and exits cleanly so a wrapper can cool down and
+ * resume later (scrape-local.sh does exactly this). TM_SCRAPE_PROXY optionally
+ * routes every request through a proxy — the only real way to "rotate IPs" is a
+ * paid rotating-residential-proxy gateway; free VPN/Tor exit IPs are datacenter
+ * IPs and get blocked just like the cloud.
+ *
  * Run: DATABASE_URL=... npm run scrape:tm --workspace=backend
  */
 import { Client } from "pg";
@@ -48,6 +57,26 @@ const UA =
 const COMPS = (process.env.TM_SCRAPE_COMPS ?? "GB2,GB3,GB4").split(",").map((s) => s.trim());
 const DELAY_MS = Number(process.env.TM_SCRAPE_DELAY_MS ?? 2500);
 const MATCH_LIMIT = Number(process.env.TM_SCRAPE_MATCH_LIMIT ?? Infinity);
+
+// Block handling (see header). Escalating backoff on 403/429, then bail the run.
+const PROXY = process.env.TM_SCRAPE_PROXY;                                    // optional proxy URL
+const BLOCK_BASE_MS = Number(process.env.TM_SCRAPE_BLOCK_BACKOFF_MS ?? 30000); // first pause on a block
+const BLOCK_MAX_MS = Number(process.env.TM_SCRAPE_MAX_BACKOFF_MS ?? 900000);   // per-attempt cap (15 min)
+const BLOCK_ATTEMPTS = Number(process.env.TM_SCRAPE_BLOCK_ATTEMPTS ?? 5);      // retries before giving up a URL
+const BAIL_AFTER = Number(process.env.TM_SCRAPE_BAIL_AFTER ?? 12);            // consecutive blocked URLs → exit
+let consecutiveBlocks = 0;                                                     // reset on any successful fetch
+let bailed = false;                                                           // set when we give up this pass
+
+/** Route every request through a proxy if TM_SCRAPE_PROXY is set (undici is
+ *  imported lazily so it's only needed when a proxy is actually used). */
+async function setupProxy(): Promise<void> {
+  if (!PROXY) return;
+  // `as string` keeps tsc from statically resolving undici — it's only needed at
+  // runtime when a proxy is actually configured (run `npm i` to install it).
+  const { ProxyAgent, setGlobalDispatcher } = await import("undici" as string);
+  setGlobalDispatcher(new ProxyAgent(PROXY));
+  console.log(`[${ts()}] routing requests through proxy`);
+}
 
 function seasons(): number[] {
   const spec = process.env.TM_SCRAPE_SEASONS ?? "2023";
@@ -77,19 +106,46 @@ async function tryLoadReep(client: Client): Promise<ReepMaps | null> {
 const titleize = (slug: string) =>
   slug.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()).trim();
 
-async function fetchHtml(url: string, attempt = 1): Promise<string | null> {
-  try {
-    const res = await fetch(url, { headers: { "User-Agent": UA, Referer: `${BASE}/` } });
-    if (res.status === 404) return null;
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return await res.text();
-  } catch (e) {
-    if (attempt >= 3) {
-      console.warn(`[${ts()}]   fetch failed ${url}: ${(e as Error).message}`);
+async function fetchHtml(url: string): Promise<string | null> {
+  for (let attempt = 1; ; attempt++) {
+    let res: Response;
+    try {
+      res = await fetch(url, { headers: { "User-Agent": UA, Referer: `${BASE}/` } });
+    } catch (e) {
+      // Network error — brief retries, then give up this URL (not a block).
+      if (attempt >= 3) {
+        console.warn(`[${ts()}]   fetch failed ${url}: ${(e as Error).message}`);
+        return null;
+      }
+      await sleep(DELAY_MS * attempt * 2);
+      continue;
+    }
+
+    if (res.status === 404) { consecutiveBlocks = 0; return null; }
+    if (res.ok) { consecutiveBlocks = 0; return await res.text(); }
+
+    if (res.status !== 403 && res.status !== 429) {
+      // Transient server error — brief retries, then skip.
+      if (attempt >= 3) { console.warn(`[${ts()}]   HTTP ${res.status} ${url} — skipping`); return null; }
+      await sleep(DELAY_MS * attempt * 2);
+      continue;
+    }
+
+    // Blocked/throttled. Escalating backoff, then give up this URL. Track a run
+    // of blocked URLs so a sustained IP block bails the whole pass to cool down.
+    if (attempt >= BLOCK_ATTEMPTS) {
+      consecutiveBlocks++;
+      if (consecutiveBlocks >= BAIL_AFTER) {
+        bailed = true;
+        console.error(`[${ts()}] sustained ${res.status} block (${consecutiveBlocks} URLs in a row) — bailing this pass to cool down`);
+      } else {
+        console.warn(`[${ts()}]   still ${res.status} after ${attempt} tries: ${url} — skipping (${consecutiveBlocks} blocked in a row)`);
+      }
       return null;
     }
-    await sleep(DELAY_MS * attempt * 2);
-    return fetchHtml(url, attempt + 1);
+    const wait = Math.min(BLOCK_BASE_MS * 2 ** (attempt - 1), BLOCK_MAX_MS);
+    console.warn(`[${ts()}]   ${res.status} ${url} — backoff ${Math.round(wait / 1000)}s (try ${attempt})`);
+    await sleep(wait);
   }
 }
 
@@ -146,6 +202,7 @@ function parseLineup(html: string): Lineup | null {
 }
 
 async function main() {
+  await setupProxy();
   const client = new Client({ connectionString: DATABASE_URL, ssl: { rejectUnauthorized: false } });
   await client.connect();
   console.log(`[${ts()}] scraping comps ${COMPS.join(",")} seasons ${seasons().join(",")}`);
@@ -155,7 +212,9 @@ async function main() {
 
   let scraped = 0;
   for (const comp of COMPS) {
+    if (bailed) break;
     for (const season of seasons()) {
+      if (bailed) break;
       const fixturesUrl = `${BASE}/-/gesamtspielplan/wettbewerb/${comp}/saison_id/${season}`;
       const fxHtml = await fetchHtml(fixturesUrl);
       await sleep(DELAY_MS);
@@ -167,7 +226,7 @@ async function main() {
       console.log(`[${ts()}] ${comp} ${season}: ${fixtures.length} matches`);
 
       for (const fx of fixtures) {
-        if (scraped >= MATCH_LIMIT) break;
+        if (scraped >= MATCH_LIMIT || bailed) break;
         const { rows: exists } = await client.query("SELECT 1 FROM games WHERE id = $1", [fx.matchId]);
         if (exists.length) continue;
 
@@ -210,7 +269,7 @@ async function main() {
 
   // Give freshly-scraped players a (zero) popularity so search ranks them last.
   await client.query(`UPDATE players SET popularity = ln(1 + COALESCE(market_value,0)) WHERE popularity IS NULL`);
-  console.log(`[${ts()}] DONE — scraped ${scraped} matches`);
+  console.log(`[${ts()}] ${bailed ? "BAILED (blocked)" : "DONE"} — scraped ${scraped} matches this pass`);
   await client.end();
 }
 
