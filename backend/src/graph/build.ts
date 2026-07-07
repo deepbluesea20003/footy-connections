@@ -26,7 +26,7 @@ export function buildGraph(players: Player[]): BipartiteGraph {
         const key = `${gameId}::${club}`; // matches hubKey(node) used everywhere
         let node = nodeByKey.get(key);
         if (!node) {
-          node = { gameId, club: stint.club, clubId: stint.clubId, season, roster: [] };
+          node = { gameId, club: stint.club, clubId: stint.clubId, season, competition: stint.competition, roster: [] };
           nodeByKey.set(key, node);
         }
         node.roster.push(player.id);

@@ -8,6 +8,7 @@ import { GameResult } from "./GameResult";
 import { ModeSwitch, type GameMode } from "./ModeSwitch";
 import { DailyCompleted } from "./DailyCompleted";
 import { StatsModal } from "./StatsModal";
+import { HowToPlayModal } from "./HowToPlayModal";
 import { ConnectionChain } from "../ConnectionChain";
 import { ClubBadge } from "../ClubBadge";
 import { Button } from "../ui/Button";
@@ -83,12 +84,30 @@ function HintCard({ hint, onClose }: { hint: HintResult; onClose: () => void }) 
   );
 }
 
+const SEEN_HELP_KEY = "fc.seenHelp";
+
 export function GameTab() {
   const friendPair = useMemo(friendPairFromHash, []);
   const [settings, setSettings] = useState<Settings>(loadSettings);
   const [showSettings, setShowSettings] = useState(false);
   const [showStats, setShowStats] = useState(false);
   const [stats, setStats] = useState(loadStats);
+  const [showHelp, setShowHelp] = useState(() => {
+    try {
+      return !localStorage.getItem(SEEN_HELP_KEY);
+    } catch {
+      return false;
+    }
+  });
+
+  function closeHelp() {
+    setShowHelp(false);
+    try {
+      localStorage.setItem(SEEN_HELP_KEY, "1");
+    } catch {
+      /* ignore — worst case it reopens next visit */
+    }
+  }
 
   // A friend-challenge link always wins; otherwise default to Daily unless
   // today's is already done.
@@ -326,6 +345,9 @@ export function GameTab() {
           )}
         </div>
         <div className="flex items-center gap-1.5">
+          <Button variant="ghost" size="sm" onClick={() => setShowHelp(true)} title="How to play">
+            ?
+          </Button>
           <Button variant="ghost" size="sm" onClick={() => setShowStats(true)} title="Stats">
             📊
           </Button>
@@ -414,6 +436,7 @@ export function GameTab() {
               {won && game && (
                 <GameResult
                   puzzle={puzzle}
+                  steps={game.steps}
                   linksUsed={game.chainLength}
                   par={puzzle.par}
                   hintsUsed={hintsUsed}
@@ -457,6 +480,8 @@ export function GameTab() {
       )}
 
       {showStats && <StatsModal stats={loadStats()} onClose={() => setShowStats(false)} />}
+
+      {showHelp && <HowToPlayModal onClose={closeHelp} />}
     </section>
   );
 }

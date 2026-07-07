@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { CareerStint, GameSquad, Puzzle, SquadPlayer } from "../../types";
+import { createPortal } from "react-dom";
+import type { CareerStint, GameSquad, Puzzle, SharedLink, SquadPlayer } from "../../types";
 import { getPlayer, getGameSquad, guessLink } from "../../api/client";
 import { PlayerAvatar } from "../PlayerAvatar";
 import { ClubBadge } from "../ClubBadge";
+import { factLine } from "../../game/fact";
 import type { ChainStep, GameStateOut } from "./GameGraph";
 
 // Re-export so GameTab can import from one place.
@@ -17,6 +19,8 @@ interface ChainEntry {
     clubName: string;
     crestUrl: string | null;
     season: string;
+    /** The best SharedLink from the guessLink response — the fun fact for this hop. */
+    fact: SharedLink | null;
   };
 }
 
@@ -176,6 +180,22 @@ export function GamePane({ puzzle, disabled, onState }: Props) {
   const [won, setWon] = useState(false);
   // Which club spell has its season sub-picker open (stint key), if any.
   const [expandedStintKey, setExpandedStintKey] = useState<string | null>(null);
+  // Transient "fun fact" toast shown after a successful hop.
+  const [fact, setFact] = useState<SharedLink | null>(null);
+  const factTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const showFact = useCallback((link: SharedLink) => {
+    if (factTimer.current) clearTimeout(factTimer.current);
+    setFact(link);
+    factTimer.current = setTimeout(() => setFact(null), 6000);
+  }, []);
+  const dismissFact = useCallback(() => {
+    if (factTimer.current) clearTimeout(factTimer.current);
+    setFact(null);
+  }, []);
+  useEffect(() => () => {
+    if (factTimer.current) clearTimeout(factTimer.current);
+  }, []);
 
   const tip = chain[chain.length - 1];
   const tipId = tip.playerId;
@@ -203,7 +223,19 @@ export function GamePane({ puzzle, disabled, onState }: Props) {
     (newChain: ChainEntry[], newWon: boolean, undoFn: () => void) => {
       const steps: ChainStep[] = newChain.map((e) => ({
         player: { id: e.playerId, name: e.playerName, imageUrl: e.imageUrl },
-        via: null,
+        via:
+          e.via?.fact ??
+          (e.via
+            ? {
+                club: e.via.clubName,
+                clubId: e.via.clubId,
+                crestUrl: e.via.crestUrl,
+                season: e.via.season,
+                date: null,
+                competition: null,
+                gamesTogether: 0,
+              }
+            : null),
       }));
       onState({
         tipId: newChain[newChain.length - 1].playerId,
@@ -227,9 +259,10 @@ export function GamePane({ puzzle, disabled, onState }: Props) {
       setSquadNote(null);
       setExpandedStintKey(null);
       setWon(false);
+      dismissFact();
       return next;
     });
-  }, []);
+  }, [dismissFact]);
 
   // Emit state whenever chain or won changes.
   useEffect(() => {
@@ -304,11 +337,13 @@ export function GamePane({ puzzle, disabled, onState }: Props) {
 
   async function pickPlayer(player: SquadPlayer) {
     if (!selectedStint || disabled || player.id === tipId) return;
+    let fact: SharedLink | null = null;
     try {
-      await guessLink(tipId, player.id, {
+      const res = await guessLink(tipId, player.id, {
         clubId: selectedStint.clubId,
         season: selectedStint.season,
       });
+      fact = res.links[0] ?? null;
     } catch {
       // guessLink may fail if they're not actually connected; still let the UI
       // proceed — the game is client-trust; server logs the attempt.
@@ -318,6 +353,7 @@ export function GamePane({ puzzle, disabled, onState }: Props) {
       clubName: selectedStint.clubName,
       crestUrl: selectedStint.crestUrl,
       season: selectedStint.season,
+      fact,
     };
     const isWin = player.id === puzzle.player2.id;
     setChain((prev) => {
@@ -329,6 +365,7 @@ export function GamePane({ puzzle, disabled, onState }: Props) {
     setSelectedStint(null);
     setSquad(null);
     setSquadNote(null);
+    if (fact) showFact(fact);
     if (isWin) setWon(true);
   }
 
@@ -364,6 +401,8 @@ export function GamePane({ puzzle, disabled, onState }: Props) {
           <ChainBreadcrumb chain={chain} goalPlayer={puzzle.player2} won={won} />
         </div>
       )}
+
+      {fact && <FactToast link={fact} onDismiss={dismissFact} />}
 
       {/* Picker area — hidden once won */}
       {!won && !disabled && (
@@ -508,6 +547,30 @@ export function GamePane({ puzzle, disabled, onState }: Props) {
         </div>
       )}
     </div>
+  );
+}
+
+// ── Fun-fact toast ────────────────────────────────────────────────────────────
+// Transient card confirming the hop that just happened. Portalled to <body> (see
+// the animate-slide-up/fixed-position gotcha) and pinned above the mobile bottom
+// action bar so it never blocks play or gets clipped by it.
+
+function FactToast({ link, onDismiss }: { link: SharedLink; onDismiss: () => void }) {
+  return createPortal(
+    <div className="fixed inset-x-0 bottom-20 sm:bottom-4 z-30 flex justify-center px-3 pointer-events-none animate-slide-up">
+      <div className="pointer-events-auto max-w-sm w-full sm:w-auto flex items-start gap-2 rounded-xl border border-turf/30 bg-pitch-card/95 backdrop-blur-md shadow-2xl shadow-black/10 px-3.5 py-2.5">
+        <span className="text-base leading-none mt-0.5">🤝</span>
+        <p className="text-xs text-kit-white leading-snug flex-1">{factLine(link)}</p>
+        <button
+          onClick={onDismiss}
+          aria-label="Dismiss"
+          className="text-kit-dim hover:text-kit-white text-sm leading-none shrink-0 -mt-0.5"
+        >
+          ×
+        </button>
+      </div>
+    </div>,
+    document.body
   );
 }
 

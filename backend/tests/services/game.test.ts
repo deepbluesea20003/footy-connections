@@ -3,6 +3,7 @@ import { buildGraph } from "../../src/graph/build.js";
 import { createGameService } from "../../src/services/game.js";
 import type { Player } from "../../src/types/player.js";
 import type { ClubInfo } from "../../src/db/loader.js";
+import { players as seedPlayers, playerLookup as seedPlayerLookup } from "../../src/data/index.js";
 
 // A linear chain: Albert–Bruno–Carlos–Diego–Emilio–Fabio, each consecutive pair
 // sharing one club. All famous (popularity 18 clears every endpoint floor) so
@@ -105,5 +106,31 @@ describe("hintFor", () => {
     expect(hint.found).toBe(true);
     expect(hint.isFinal).toBe(true);
     expect(hint.player).toBeNull();
+  });
+});
+
+// Regression test for the seed-data puzzle-generation bug: with no DATABASE_URL
+// the app falls back to backend/src/data/*.ts, and generatePuzzle needs those
+// seed players to carry `popularity` and their club stints to carry a big-5
+// `competition` code, or every difficulty's fame pool comes up empty and
+// /api/game/new 503s. Runs against the real seed dataset, not a synthetic fixture.
+describe("generatePuzzle on seed data", () => {
+  const seedGraph = buildGraph(seedPlayers);
+  const seedGame = createGameService({
+    graph: seedGraph,
+    playerLookup: seedPlayerLookup,
+    clubsById: new Map<string, ClubInfo>(),
+  });
+
+  it.each(["easy", "medium", "hard"] as const)("builds a %s puzzle", (difficulty) => {
+    const puzzle = seedGame.generatePuzzle({ difficulty });
+    expect(puzzle).not.toBeNull();
+    expect(puzzle!.player1.id).not.toBe(puzzle!.player2.id);
+    expect(puzzle!.par).toBeGreaterThan(0);
+  });
+
+  it("builds a deterministic daily puzzle", () => {
+    const puzzle = seedGame.generatePuzzle({ difficulty: "medium", seed: "daily:2026-07-07" });
+    expect(puzzle).not.toBeNull();
   });
 });
