@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Difficulty, HintResult, Puzzle, SeparationResult } from "../../types";
 import { newGame, getHint, getGameSolution } from "../../api/client";
@@ -87,7 +87,7 @@ function HintCard({ hint, onClose }: { hint: HintResult; onClose: () => void }) 
 const SEEN_HELP_KEY = "fc.seenHelp";
 
 export function GameTab() {
-  const friendPair = useMemo(friendPairFromHash, []);
+  const [friendPair, setFriendPair] = useState(friendPairFromHash);
   const [settings, setSettings] = useState<Settings>(loadSettings);
   const [showSettings, setShowSettings] = useState(false);
   const [showStats, setShowStats] = useState(false);
@@ -165,6 +165,29 @@ export function GameTab() {
     },
     []
   );
+
+  // Daily if today's is unplayed, else free play with saved settings — the
+  // non-challenge default flow. Shared by the initial mount and by leaving a
+  // friend challenge, so both agree on what "normal" looks like.
+  const enterDefaultFlow = useCallback(() => {
+    if (getTodaysDaily()) {
+      setMode("free");
+      setDailyRecord(null);
+      void start({ difficulty: settings.difficulty, leagues: settings.leagues });
+    } else {
+      setMode("daily");
+      void start({ mode: "daily" });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [start, settings.difficulty, settings.leagues]);
+
+  // Leave a friend-challenge puzzle for good: drop the query from the URL (so
+  // a refresh doesn't re-enter it) and fall back to the normal daily/free flow.
+  const exitChallenge = useCallback(() => {
+    history.replaceState(null, "", window.location.pathname + "#/game");
+    setFriendPair(null);
+    enterDefaultFlow();
+  }, [enterDefaultFlow]);
 
   // Kick off the right initial game on mount: a friend challenge wins; else
   // daily if unplayed, else free play with saved settings.
@@ -254,7 +277,16 @@ export function GameTab() {
   }
 
   function switchMode(next: GameMode) {
-    if (next === mode) return;
+    // Mid-challenge the switch is the escape hatch: drop the pair first (and
+    // skip the "already in this mode" no-op below — mode is already "free"
+    // while a friendPair is active, but we still need to actually start).
+    const leavingChallenge = !!friendPair;
+    if (leavingChallenge) {
+      history.replaceState(null, "", window.location.pathname + "#/game");
+      setFriendPair(null);
+    } else if (next === mode) {
+      return;
+    }
     setMode(next);
     if (next === "daily") {
       const today = getTodaysDaily();
@@ -289,7 +321,14 @@ export function GameTab() {
         void start({ mode: "daily" });
       }
     } else if (isFriendChallenge && friendPair) {
-      void start({ pair: friendPair });
+      // Once the challenge is won/revealed, "New game" shouldn't just restart
+      // the same pair forever — leave it for the normal daily/free flow.
+      // Mid-game, restarting the same pair is still fine.
+      if (gameOver) {
+        exitChallenge();
+      } else {
+        void start({ pair: friendPair });
+      }
     } else {
       void start({ difficulty: settings.difficulty, leagues: settings.leagues });
     }
@@ -320,16 +359,16 @@ export function GameTab() {
 
   return (
     <section className={`animate-slide-up ${actionBarShown ? "pb-20 sm:pb-0" : ""}`}>
-      {!friendPair && (
-        <div className="mb-4">
-          <ModeSwitch mode={mode} dailyNumber={dailyNumberHint} onChange={switchMode} />
-          {doneToday && (
-            <p className="mt-2 text-center text-xs text-kit-dim">
-              ✓ Daily #{doneToday.dailyNumber} done — next in {formatCountdown(msUntilNextDaily())}
-            </p>
-          )}
-        </div>
-      )}
+      <div className="mb-4">
+        {/* Rendered during a friend challenge too, as the escape hatch out of
+            it — switching mode exits the challenge first (see switchMode). */}
+        <ModeSwitch mode={mode} dailyNumber={dailyNumberHint} onChange={switchMode} />
+        {doneToday && (
+          <p className="mt-2 text-center text-xs text-kit-dim">
+            ✓ Daily #{doneToday.dailyNumber} done — next in {formatCountdown(msUntilNextDaily())}
+          </p>
+        )}
+      </div>
 
       {/* Scoreboard / controls */}
       <div className="mx-auto max-w-3xl mb-4 flex items-center justify-between gap-3">
@@ -402,7 +441,7 @@ export function GameTab() {
                   Try again
                 </Button>
               ) : (
-                <Button className="mt-4" variant="ghost" onClick={() => switchMode("daily")}>
+                <Button className="mt-4" variant="ghost" onClick={friendPair ? exitChallenge : () => switchMode("daily")}>
                   Back to Daily
                 </Button>
               )}

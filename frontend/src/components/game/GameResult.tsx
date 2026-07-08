@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import confetti from "canvas-confetti";
 import type { Puzzle, SeparationResult } from "../../types";
 import { saveTodaysDaily } from "../../game/daily";
-import { recordResult } from "../../game/stats";
+import { loadStats, recordResult } from "../../game/stats";
 import { buildShareText, challengeUrl, shareOrCopy } from "../../game/share";
 import { factLine } from "../../game/fact";
 import { wikiLookup, type WikiSummary } from "../../utils/wikipedia";
@@ -76,9 +76,9 @@ function ChainRecapList({ steps }: { steps: ChainStep[] }) {
               <div className="flex items-start gap-3 pl-[19px]">
                 <div className="w-px self-stretch bg-pitch-border" />
                 <div className="flex items-center gap-2 py-1.5 min-w-0">
-                  <ClubBadge name={next.via?.club ?? ""} crestUrl={next.via?.crestUrl ?? null} size={22} />
+                  <ClubBadge name={step.via?.club ?? ""} crestUrl={step.via?.crestUrl ?? null} size={22} />
                   <p className="text-xs text-kit-gray text-left leading-snug min-w-0">
-                    {next.via ? factLine(next.via) : "Teammates"}
+                    {step.via ? factLine(step.via) : "Teammates"}
                   </p>
                 </div>
               </div>
@@ -180,15 +180,25 @@ export function GameResult({ puzzle, steps, linksUsed, par, hintsUsed, onNewGame
   const diff = linksUsed - par;
   const score = scoreLabel(diff);
 
-  const stats = recordResult({
-    puzzleId: puzzle.puzzleId,
-    won: true,
-    gaveUp: false,
-    linksUsed,
-    par,
-    hintsUsed,
-    dailyNumber: puzzle.dailyNumber,
-  });
+  // Initialise from whatever's on disk so share() never sees undefined stats;
+  // the effect below records this win (idempotent per puzzleId) and refreshes
+  // it with the freshly updated streak.
+  const [stats, setStats] = useState(loadStats);
+
+  useEffect(() => {
+    setStats(
+      recordResult({
+        puzzleId: puzzle.puzzleId,
+        won: true,
+        gaveUp: false,
+        linksUsed,
+        par,
+        hintsUsed,
+        dailyNumber: puzzle.dailyNumber,
+      })
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [puzzle.puzzleId]);
 
   useEffect(() => {
     const fire = (ratio: number, opts: confetti.Options) =>
