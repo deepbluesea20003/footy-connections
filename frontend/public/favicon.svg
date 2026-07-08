@@ -1,0 +1,6 @@
+<svg viewBox="0 0 32 32" xmlns="http://www.w3.org/2000/svg">
+  <rect width="32" height="32" rx="7" fill="#fbf8f0"/>
+  <!-- chain link: two flat rings -->
+  <circle cx="12" cy="16" r="7.5" fill="none" stroke="#00b85c" stroke-width="4.5"/>
+  <circle cx="21" cy="16" r="7.5" fill="none" stroke="#1565ff" stroke-width="4.5"/>
+</svg>

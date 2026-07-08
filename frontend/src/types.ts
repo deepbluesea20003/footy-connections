@@ -120,12 +120,14 @@ export interface GamePlayer {
 
 export interface Puzzle {
   puzzleId: string;
-  difficulty: Difficulty;
+  /** "custom" identifies a "challenge a friend" puzzle built from an explicit pair. */
+  difficulty: Difficulty | "custom";
   player1: GamePlayer;
   player2: GamePlayer;
   par: number;
   daily?: boolean;
   dailyNumber?: number;
+  custom?: boolean;
 }
 
 /** A shared club-season linking two players — the validated guess + fun fact. */

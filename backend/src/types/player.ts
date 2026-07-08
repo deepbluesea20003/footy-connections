@@ -6,6 +6,10 @@ export interface ClubStint {
   /** True when this looks like a loan spell (a short stint nested inside a longer
    *  concurrent stint at another club). Heuristic, display-only. */
   loan?: boolean;
+  /** Competition code for this stint (e.g. "GB1"). The DB path gets this per-game
+   *  from `games.competition`; the hardcoded/fallback dataset has no games, so it's
+   *  set here and threaded onto the synthetic ClubSeasonNode by buildGraph. */
+  competition?: string;
 }
 
 export interface Player {

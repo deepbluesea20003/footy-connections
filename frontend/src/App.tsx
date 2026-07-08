@@ -8,7 +8,9 @@ import { ExplorerTab } from "./components/ExplorerTab";
 const TABS: TabId[] = ["game", "connections", "explorer"];
 
 function tabFromHash(): TabId {
-  const id = window.location.hash.replace(/^#\/?/, "") as TabId;
+  // Hash may carry a query string for deep links (e.g. "#/game?p1=..&p2=..");
+  // only the path segment before "?" identifies the tab.
+  const id = window.location.hash.replace(/^#\/?/, "").split("?")[0] as TabId;
   return TABS.includes(id) ? id : "game";
 }
 

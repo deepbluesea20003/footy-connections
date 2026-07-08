@@ -11,6 +11,9 @@ const NewRequest = z.object({
   difficulty: Difficulty.default("medium"),
   leagues: z.array(z.string().max(20)).max(40).optional(),
   mode: z.enum(["random", "daily"]).optional(),
+  pair: z
+    .object({ player1: z.string().min(1).max(120), player2: z.string().min(1).max(120) })
+    .optional(),
 });
 
 const PairRequest = z.object({
@@ -60,6 +63,33 @@ export function createGameRouter(
       res.status(400).json({ error: "Invalid request", details: parsed.error.issues });
       return;
     }
+
+    // "Challenge a friend" — an explicit pair takes precedence over
+    // mode/difficulty/leagues.
+    if (parsed.data.pair) {
+      const { player1, player2 } = parsed.data.pair;
+      const result = game.puzzleFromPair(player1, player2);
+      if (!result.ok) {
+        if (result.reason === "player_not_found") {
+          res.status(404).json({ error: "player_not_found", details: "One or both players are not in the graph." });
+          return;
+        }
+        const details =
+          result.reason === "same_player"
+            ? "Pick two different players."
+            : "No connection found between these two players.";
+        res.status(422).json({ error: result.reason, details });
+        return;
+      }
+      res.json({
+        puzzleId: `pair:${player1}|${player2}`,
+        difficulty: "custom",
+        ...result.puzzle,
+        custom: true,
+      });
+      return;
+    }
+
     const daily = parsed.data.mode === "daily";
     const difficulty = daily ? "medium" : parsed.data.difficulty;
     const seed = daily ? `daily:${todayUtc()}` : undefined;
