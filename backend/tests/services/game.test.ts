@@ -134,3 +134,42 @@ describe("generatePuzzle on seed data", () => {
     expect(puzzle).not.toBeNull();
   });
 });
+
+// Regression test for the seed-data Play-tab bug: seed club stints (backend/src/data/*.ts)
+// carry no `clubId`, so career stints came back `clubId: null` and the game UI
+// (GamePane.tsx) filters those out entirely — every player showed "No career data
+// available" and the Play tab was unplayable with no DATABASE_URL set. Fixed by
+// deriving a stable slug clubId for every seed stint in data/index.ts. This test
+// asserts the id survives end-to-end: present on every stint, and usable to look
+// up a non-empty squad through the same seasonHubs keying the game service uses.
+describe("seed data club ids (Play tab regression)", () => {
+  const seedGraph = buildGraph(seedPlayers);
+  const seedGame = createGameService({
+    graph: seedGraph,
+    playerLookup: seedPlayerLookup,
+    clubsById: new Map<string, ClubInfo>(),
+  });
+
+  it("every seed career stint has a non-null clubId", () => {
+    expect(seedPlayers.length).toBeGreaterThan(0);
+    for (const player of seedPlayers) {
+      expect(player.clubs.length).toBeGreaterThan(0);
+      for (const stint of player.clubs) {
+        expect(stint.clubId).toBeTruthy();
+      }
+    }
+  });
+
+  it("Alisson's Liverpool stint resolves to a squad via seasonSquad", () => {
+    const alisson = seedPlayerLookup.get("alisson");
+    expect(alisson).toBeDefined();
+    const liverpoolStint = alisson!.clubs.find((s) => s.club === "Liverpool");
+    expect(liverpoolStint?.clubId).toBeTruthy();
+
+    const season = liverpoolStint!.seasons[0];
+    const squad = seedGame.seasonSquad(liverpoolStint!.clubId!, season);
+    expect(squad).not.toBeNull();
+    expect(squad!.players.length).toBeGreaterThan(0);
+    expect(squad!.players.some((p) => p.id === "alisson")).toBe(true);
+  });
+});
