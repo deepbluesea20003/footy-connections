@@ -22,7 +22,9 @@ const CANDIDATE_LIMIT = 40;
 
 export interface ChainStep {
   player: { id: string; name: string; imageUrl?: string | null; nationality?: string | null };
-  via: SharedLink | null; // connector to the previous step (null for the start)
+  /** The link between THIS player and the NEXT step's player (club/season/fact
+   *  the two shared) — null on the last step, since there's no next player yet. */
+  via: SharedLink | null;
 }
 
 interface HubInfo {

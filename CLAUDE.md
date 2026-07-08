@@ -14,13 +14,17 @@ together.
 - `backend/` — Node 22 + Express 5 + TypeScript (ESM). Serves `/api/*` and, in
   prod, the built frontend. Also home to the data-import scripts.
 - `frontend/` — React 19 + Vite 7 + Tailwind 4. A 3-tab game; "build the chain"
-  (Play) is the primary mode.
+  (Play) is the primary mode. Play has two sub-modes: a once-a-day **Daily**
+  (streaks + stats in localStorage, `frontend/src/game/`) and free play; every
+  puzzle is shareable via `#/game?p1=<id>&p2=<id>` challenge links.
 - npm **workspaces** (`backend`, `frontend`); root scripts proxy into them.
 
 Data lives in **Neon** (serverless Postgres). The graph is built **in memory at
 startup** from the DB (`backend/src/db/loader.ts`). If `DATABASE_URL` is unset it
 falls back to a small hardcoded seed (`backend/src/data/`), so the UI runs with
-zero infra.
+zero infra — the seed carries `popularity`, league ids and derived club slugs
+specifically so puzzle generation and the Play tab work without a DB; keep those
+fields when touching seed data.
 
 ## Commands
 
@@ -115,7 +119,9 @@ Zero storage/egress.
 
 Built in `app.ts` (`initApp` loads the graph, then mounts routers): `/api/separation`
 (shortest path + graph explore), `/api/players` (search + `/:id` career timeline),
-`/api/clubs` (`/:id/squad?season=`), `/api/game` (Play mode; `services/game.ts`).
+`/api/clubs` (`/:id/squad?season=`), `/api/game` (Play mode; `services/game.ts` —
+`/new` takes `{difficulty,leagues}`, `{mode:"daily"}` or `{pair:{player1,player2}}`
+for challenge links).
 
 ## Deploy
 
