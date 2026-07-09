@@ -271,6 +271,9 @@ async function main() {
   await client.query(`UPDATE players SET popularity = ln(1 + COALESCE(market_value,0)) WHERE popularity IS NULL`);
   console.log(`[${ts()}] ${bailed ? "BAILED (blocked)" : "DONE"} — scraped ${scraped} matches this pass`);
   await client.end();
+  // Exit 3 on a block so a wrapper can tell "TM blocked me" apart from a clean
+  // finish (exit 0) and alert/cool down accordingly.
+  if (bailed) process.exitCode = 3;
 }
 
 main().catch((e) => {

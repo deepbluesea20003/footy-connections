@@ -21,7 +21,9 @@
 #   1. Install the "ntfy" app (iOS/Android) and subscribe to a topic you invent,
 #      e.g. "footy-scrape-a7x9" (pick something unguessable — topics are public).
 #   2. Run with that topic:  NTFY_TOPIC=footy-scrape-a7x9 ./backend/scrape-local.sh
-#   Your phone then gets a push after every pass with the running game total.
+#   Your phone then gets a push when a nation finishes ("✅ Netherlands (NL1)
+#   complete"), if TM starts blocking ("⚠️ stalled"), and once when everything's
+#   caught up — not a ping every pass.
 #
 # Config (env, all optional):
 #   TM_SCRAPE_COMPS     leagues (default: the broad list below)
@@ -49,6 +51,24 @@ scrape_total() { command -v psql >/dev/null 2>&1 && [ -n "$DB" ] \
   && psql "$DB" -tA -c "SELECT count(*) FROM games WHERE source='tm-scrape'" 2>/dev/null; }
 # Push a one-line message to your phone via ntfy.sh (no-op if NTFY_TOPIC unset).
 notify() { [ -n "$NTFY_TOPIC" ] && curl -fsS -H "Title: footy scrape" -d "$1" "https://ntfy.sh/${NTFY_TOPIC}" >/dev/null 2>&1 || true; }
+# Scraped games for one league.
+league_total() { psql "$DB" -tA -c "SELECT count(*) FROM games WHERE source='tm-scrape' AND competition_id='$1'" 2>/dev/null; }
+# Friendly "Nation (CODE)" label for notifications.
+nation() { case "$1" in
+  GB[1-4]) echo "England ($1)";; ES[12]) echo "Spain ($1)";; IT[12]) echo "Italy ($1)";;
+  L[123]) echo "Germany ($1)";; FR[12]) echo "France ($1)";; NL[12]) echo "Netherlands ($1)";;
+  PO1) echo "Portugal ($1)";; BE1) echo "Belgium ($1)";; SC1) echo "Scotland ($1)";;
+  TR1) echo "Turkey ($1)";; RU1) echo "Russia ($1)";; GR1) echo "Greece ($1)";;
+  A1) echo "Austria ($1)";; C1) echo "Switzerland ($1)";; DK1) echo "Denmark ($1)";;
+  NO1) echo "Norway ($1)";; SE1) echo "Sweden ($1)";; PL1) echo "Poland ($1)";;
+  UKR1) echo "Ukraine ($1)";; BRA1) echo "Brazil ($1)";; AR1N) echo "Argentina ($1)";;
+  MLS1) echo "USA ($1)";; *) echo "$1";; esac; }
+# Track already-announced-complete leagues as a padded string (macOS bash 3.2 has
+# no associative arrays).
+completed=" "
+is_done()     { case "$completed" in *" $1 "*) return 0;; *) return 1;; esac; }
+mark_done()   { is_done "$1" || completed="$completed$1 "; }
+unmark_done() { completed="${completed// $1 / }"; }
 
 # Keep the machine awake for as long as THIS script runs (releases on exit).
 command -v caffeinate >/dev/null 2>&1 && caffeinate -ism -w $$ &
@@ -66,15 +86,57 @@ echo "================================================================"
 [ -n "$NTFY_TOPIC" ] && echo "  phone alerts → ntfy.sh/$NTFY_TOPIC"
 notify "started — $(scrape_total || echo '?') scraped games so far"
 
-prev="$(scrape_total || echo 0)"; prev="${prev:-0}"
-pass=0
+IFS=',' read -ra LEAGUES <<< "$TM_SCRAPE_COMPS"
+blocked_notified=0          # a sustained block pings "stalled" only once
+all_done_notified=0         # "all caught up" pings only once
+round=0
+
 while true; do
-  pass=$((pass + 1))
-  echo "----- pass $pass  $(date) -----"
-  npm run scrape:tm --workspace=backend || echo "(scraper exited non-zero — will retry)"
-  total="$(scrape_total || echo "$prev")"; total="${total:-$prev}"
-  delta=$((total - prev)); prev="$total"
-  echo "----- pass $pass finished $(date); +$delta this pass, $total total; cooling down ${INTER_PASS_SECONDS}s -----"
-  notify "pass $pass: +$delta, $total scraped games total"
-  sleep "$INTER_PASS_SECONDS"
+  round=$((round + 1))
+  echo "===== round $round  $(date) ====="
+  round_new=0; hit_block=0
+
+  for L in "${LEAGUES[@]}"; do
+    before="$(league_total "$L")"; before="${before:-0}"
+    # One league at a time so completion is a clean boundary. Scraper exits 3 if
+    # TM blocked it (vs 0 for a clean finish).
+    TM_SCRAPE_COMPS="$L" npm run scrape:tm --workspace=backend
+    code=$?
+    after="$(league_total "$L")"; after="${after:-$before}"
+    delta=$(( after - before )); round_new=$(( round_new + delta ))
+
+    if [ "$code" -eq 3 ]; then
+      echo "  $(nation "$L"): BLOCKED (stalled) at $after games"
+      unmark_done "$L"; all_done_notified=0; hit_block=1
+      if [ "$blocked_notified" -eq 0 ]; then
+        notify "⚠️ stalled — TM is blocking (at $(nation "$L")). Cooling down ${INTER_PASS_SECONDS}s and retrying."
+        blocked_notified=1
+      fi
+      echo "  cooling down ${INTER_PASS_SECONDS}s after block…"; sleep "$INTER_PASS_SECONDS"
+      break                 # a block is IP-wide — stop hammering, restart the round
+    fi
+
+    blocked_notified=0      # a clean league run means we're not blocked
+    if [ "$delta" -gt 0 ]; then
+      echo "  $(nation "$L"): +$delta ($after games)"
+      unmark_done "$L"; all_done_notified=0
+    elif [ "$after" -gt 0 ] && ! is_done "$L"; then
+      echo "  $(nation "$L"): COMPLETE ($after games)"
+      notify "✅ $(nation "$L") complete — $after games"
+      mark_done "$L"
+    fi
+  done
+
+  [ "$hit_block" -eq 1 ] && continue   # restart the round after a block cooldown
+
+  echo "----- round $round done: +$round_new new, $(scrape_total) total  $(date) -----"
+  if [ "$round_new" -eq 0 ]; then
+    if [ "$all_done_notified" -eq 0 ]; then
+      notify "🎉 all leagues caught up — $(scrape_total) scraped games. Still watching for new data."
+      all_done_notified=1
+    fi
+    sleep 21600            # nothing new — idle 6h before re-checking
+  else
+    sleep "$INTER_PASS_SECONDS"
+  fi
 done
