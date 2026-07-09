@@ -1,0 +1,16 @@
+# Build context for the WEB image (root Dockerfile) — unlike .gcloudignore (the
+# data-job context), this must include frontend/ source. Used via:
+#   gcloud builds submit --ignore-file=.gcloudignore.web
+.git
+.gitignore
+node_modules/
+**/node_modules/
+dist/
+**/dist/
+*.md
+**/.env
+*.local
+*.local.ts
+*.tsbuildinfo
+.DS_Store
+.claude/
