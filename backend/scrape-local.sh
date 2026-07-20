@@ -94,7 +94,7 @@ round=0
 while true; do
   round=$((round + 1))
   echo "===== round $round  $(date) ====="
-  round_new=0; hit_block=0
+  round_new=0; hit_block=0; round_crashes=0
 
   for L in "${LEAGUES[@]}"; do
     before="$(league_total "$L")"; before="${before:-0}"
@@ -117,7 +117,12 @@ while true; do
     fi
 
     blocked_notified=0      # a clean league run means we're not blocked
-    if [ "$delta" -gt 0 ]; then
+    if [ "$code" -ne 0 ]; then
+      # Crash (e.g. dropped DB connection), NOT completion — a crash with zero
+      # new games must not fire a spurious ✅. Next round retries this league.
+      echo "  $(nation "$L"): scraper exited $code (+$delta banked) — will retry next round"
+      unmark_done "$L"; all_done_notified=0; round_crashes=$((round_crashes + 1))
+    elif [ "$delta" -gt 0 ]; then
       echo "  $(nation "$L"): +$delta ($after games)"
       unmark_done "$L"; all_done_notified=0
     elif [ "$after" -gt 0 ] && ! is_done "$L"; then
@@ -129,8 +134,8 @@ while true; do
 
   [ "$hit_block" -eq 1 ] && continue   # restart the round after a block cooldown
 
-  echo "----- round $round done: +$round_new new, $(scrape_total) total  $(date) -----"
-  if [ "$round_new" -eq 0 ]; then
+  echo "----- round $round done: +$round_new new, $round_crashes crashed, $(scrape_total) total  $(date) -----"
+  if [ "$round_new" -eq 0 ] && [ "$round_crashes" -eq 0 ]; then
     if [ "$all_done_notified" -eq 0 ]; then
       notify "🎉 all leagues caught up — $(scrape_total) scraped games. Still watching for new data."
       all_done_notified=1
