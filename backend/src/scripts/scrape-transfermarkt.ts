@@ -42,7 +42,7 @@
  *
  * Run: DATABASE_URL=... npm run scrape:tm --workspace=backend
  */
-import { Client } from "pg";
+import { Pool, type Client } from "pg";
 import { loadReepMaps, canonicalId, type ReepMaps } from "../db/reep.js";
 
 const DATABASE_URL = process.env.DATABASE_URL;
@@ -92,15 +92,26 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** reep maps (canonical identity), loaded if load-reep.ts has run; else null.
  *  Mirrors import-transfermarkt.ts so scraped players fuse with CSV-imported
- *  ones instead of forming disjoint nodes. */
+ *  ones instead of forming disjoint nodes.
+ *
+ *  Only a genuinely-missing reep table ("undefined_table", 42P01) may fall back
+ *  to source-prefixed ids. Transient DB errors retry and then THROW: proceeding
+ *  unfused would silently mint disjoint tr: nodes for every player. */
 async function tryLoadReep(client: Client): Promise<ReepMaps | null> {
-  try {
-    const maps = await loadReepMaps(client);
-    console.log(`[${ts()}] reep: ${maps.toReep.size.toLocaleString()} id mappings loaded`);
-    return maps;
-  } catch {
-    console.warn(`[${ts()}] reep tables not found — using source-prefixed ids (run load:reep first to fuse sources)`);
-    return null;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const maps = await loadReepMaps(client);
+      console.log(`[${ts()}] reep: ${maps.toReep.size.toLocaleString()} id mappings loaded`);
+      return maps;
+    } catch (e) {
+      if ((e as { code?: string }).code === "42P01") {
+        console.warn(`[${ts()}] reep tables not found — using source-prefixed ids (run load:reep first to fuse sources)`);
+        return null;
+      }
+      if (attempt >= 3) throw e;
+      console.warn(`[${ts()}] reep load failed (${(e as Error).message}) — retrying`);
+      await sleep(2000 * attempt);
+    }
   }
 }
 const titleize = (slug: string) =>
@@ -203,11 +214,30 @@ function parseLineup(html: string): Lineup | null {
 
 async function main() {
   await setupProxy();
-  const client = new Client({ connectionString: DATABASE_URL, ssl: { rejectUnauthorized: false } });
-  await client.connect();
+  // Pool, not Client: Neon resets long-lived idle sockets, and an unhandled
+  // 'error' on a bare Client kills the whole pass (this silently skipped whole
+  // leagues). The pool discards the dead connection and opens a fresh one.
+  const pool = new Pool({ connectionString: DATABASE_URL, ssl: { rejectUnauthorized: false }, max: 1 });
+  pool.on("error", (e) => console.warn(`[${ts()}] pg pool: ${e.message} (recovering)`));
+  /** pool.query with brief retries — rides out transient connection resets.
+   *  Every statement here is safe to re-run: the lineup INSERT is preceded by a
+   *  per-game DELETE, the rest are ON CONFLICT DO NOTHING / SELECT / UPDATE. */
+  async function q(text: string, params?: unknown[]) {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await pool.query(text, params);
+      } catch (e) {
+        if (attempt >= 3) throw e;
+        console.warn(`[${ts()}]   db query failed (${(e as Error).message}) — retrying`);
+        await sleep(2000 * attempt);
+      }
+    }
+  }
   console.log(`[${ts()}] scraping comps ${COMPS.join(",")} seasons ${seasons().join(",")}`);
 
-  const reep = await tryLoadReep(client);
+  // Only .query is used, and q()/pool provide it — the cast keeps reep.ts's
+  // signature (shared with the Client-based importers) untouched.
+  const reep = await tryLoadReep(pool as unknown as Client);
   const canon = (tmId: string) => canonicalId(reep, "transfermarkt", tmId);
 
   let scraped = 0;
@@ -227,7 +257,7 @@ async function main() {
 
       for (const fx of fixtures) {
         if (scraped >= MATCH_LIMIT || bailed) break;
-        const { rows: exists } = await client.query("SELECT 1 FROM games WHERE id = $1", [fx.matchId]);
+        const { rows: exists } = await q("SELECT 1 FROM games WHERE id = $1", [fx.matchId]);
         if (exists.length) continue;
 
         const luHtml = await fetchHtml(`${BASE}/-/aufstellung/spielbericht/${fx.matchId}`);
@@ -235,30 +265,34 @@ async function main() {
         const lineup = luHtml && parseLineup(luHtml);
         if (!lineup) continue;
 
+        // The game row is inserted LAST: the exists-check above keys resumability
+        // on it, so a death mid-game must leave no game row. Clear any lineups a
+        // previous partial write left behind, then rebuild them.
+        await q(`DELETE FROM game_lineups WHERE game_id = $1`, [fx.matchId]);
         // clubs (names from fixtures slug; don't overwrite proper CSV names)
-        await client.query(
+        await q(
           `INSERT INTO clubs (id, name) VALUES ($1,$2),($3,$4) ON CONFLICT (id) DO NOTHING`,
           [lineup.homeClubId, fx.homeName, lineup.awayClubId, fx.awayName]
-        );
-        // game (source distinguishes scraped rows from the CSV import's 'tm')
-        await client.query(
-          `INSERT INTO games (id, competition_id, season, home_club_id, away_club_id, home_club_name, away_club_name, source)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (id) DO NOTHING`,
-          [fx.matchId, comp, String(season), lineup.homeClubId, lineup.awayClubId, fx.homeName, fx.awayName, "tm-scrape"]
         );
         // players + lineups — canonicalize the raw TM id through reep so scraped
         // players fuse with their CSV selves (ON CONFLICT keeps richer CSV rows).
         for (const r of lineup.rows) {
           const pid = canon(r.playerId);
-          await client.query(
+          await q(
             `INSERT INTO players (id, name, image_url) VALUES ($1,$2,$3) ON CONFLICT (id) DO NOTHING`,
             [pid, r.name, r.imageUrl]
           );
-          await client.query(
+          await q(
             `INSERT INTO game_lineups (game_id, club_id, player_id, type) VALUES ($1,$2,$3,$4)`,
             [fx.matchId, r.clubId, pid, r.type]
           );
         }
+        // game row last — its presence marks the whole game as durably scraped.
+        await q(
+          `INSERT INTO games (id, competition_id, season, home_club_id, away_club_id, home_club_name, away_club_name, source)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (id) DO NOTHING`,
+          [fx.matchId, comp, String(season), lineup.homeClubId, lineup.awayClubId, fx.homeName, fx.awayName, "tm-scrape"]
+        );
         scraped++;
         if (scraped % 25 === 0) console.log(`[${ts()}]   scraped ${scraped} matches…`);
       }
@@ -268,9 +302,9 @@ async function main() {
   }
 
   // Give freshly-scraped players a (zero) popularity so search ranks them last.
-  await client.query(`UPDATE players SET popularity = ln(1 + COALESCE(market_value,0)) WHERE popularity IS NULL`);
+  await q(`UPDATE players SET popularity = ln(1 + COALESCE(market_value,0)) WHERE popularity IS NULL`);
   console.log(`[${ts()}] ${bailed ? "BAILED (blocked)" : "DONE"} — scraped ${scraped} matches this pass`);
-  await client.end();
+  await pool.end();
   // Exit 3 on a block so a wrapper can tell "TM blocked me" apart from a clean
   // finish (exit 0) and alert/cool down accordingly.
   if (bailed) process.exitCode = 3;
